@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FINALIZADO | Overlay Donadores</title>
+<style>
+  :root{
+    --bg:#14151a;        /* fondo tarjeta */
+    --bgTitle:#16171c;   /* barra título */
+    --text:#ffffff;      /* texto */
+    --gold:#EEC200;      /* dorado borde */
+    --muted:#9aa0a6;     /* gris suave */
+    --radius:14px;
+    --w:520px;
+    --h:360px;
+  }
+  html,body{
+    background: transparent;
+    margin:0; padding:0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, 'Helvetica Neue', Arial, 'Noto Sans', 'Liberation Sans', sans-serif;
+    color:var(--text);
+  }
+  .panel{
+    width:var(--w);
+    height:var(--h);
+    background:var(--bg);
+    border-radius:var(--radius);
+    box-shadow:0 16px 40px rgba(0,0,0,.45);
+    border:2px solid var(--gold);
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+  }
+  .title{
+    text-align:center;
+    font-weight:800;
+    letter-spacing:.08em;
+    padding:14px 16px;
+    background:var(--bgTitle);
+    border-bottom:1px solid rgba(255,255,255,.06);
+    font-size:26px;
+  }
+  .rows{
+    flex:1;
+    padding:12px 14px 6px 14px;
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+  }
+  .row{
+    display:grid;
+    grid-template-columns:64px 1fr 140px;
+    align-items:center;
+    padding:8px 10px;
+    background:rgba(255,255,255,.05);
+    border-radius:10px;
+    outline:1px solid rgba(255,255,255,.06);
+  }
+  .place{ font-weight:800; }
+  .name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .amount{ text-align:right; font-weight:700; }
+  .footer{
+    padding:8px 12px;
+    font-size:12px;
+    color:var(--muted);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    border-top:1px solid rgba(255,255,255,.06);
+  }
+  .pill{
+    padding:4px 8px; border-radius:999px;
+    background:rgba(255,255,255,.08); color:#fff;
+    font-size:12px; font-weight:700;
+  }
+  /* Entry/refresh animations */
+  .fade-in{ animation:fade .35s ease-out both; }
+  @keyframes fade{ from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none} }
+</style>
+</head>
+<body>
+<div class="panel" id="panel">
+  <div class="title" id="title">FINALIZADO</div>
+  <div class="rows" id="rows"></div>
+  <div class="footer">
+    <span id="stats">0 donadores</span>
+    <span class="pill">TikTok Live</span>
+  </div>
+</div>
+
+<script>
+/* ---------- Config ---------- */
+const params = new URLSearchParams(location.search);
+const MAX_ROWS = Number(params.get('max')||5);
+const TITLE = params.get('title') || 'FINALIZADO';
+const CURRENCY = params.get('currency') || '$'; // símbolo
+const DEMO = params.get('demo') === '1';
+document.getElementById('title').textContent = TITLE;
+
+/* Pega tu token de Streamlabs Socket aquí si no usarás ?token=... */
+window.STREAMLABS_SOCKET_TOKEN = window.STREAMLABS_SOCKET_TOKEN || params.get('token') || '';
+
+/* ---------- Estado ---------- */
+const donors = new Map(); // name -> totalAmount
+const rowsEl = document.getElementById('rows');
+const statsEl = document.getElementById('stats');
+
+function formatMoney(n){
+  const abs = Math.abs(n);
+  if(abs>=1e12) return (n/1e12).toFixed(1)+'T';
+  if(abs>=1e9)  return (n/1e9).toFixed(1)+'B';
+  if(abs>=1e6)  return (n/1e6).toFixed(1)+'M';
+  if(abs>=1e3)  return (n/1e3).toFixed(1)+'K';
+  return String(n);
+}
+
+function render(){
+  // construir ranking
+  const list = Array.from(donors.entries()).map(([name, amount])=>({name, amount}));
+  list.sort((a,b)=> b.amount - a.amount);
+  const top = list.slice(0, MAX_ROWS);
+
+  rowsEl.innerHTML = '';
+  top.forEach((d, i)=>{
+    const row = document.createElement('div');
+    row.className = 'row fade-in';
+    row.innerHTML = `
+      <div class="place">${i+1}°</div>
+      <div class="name">${escapeHtml(d.name)}</div>
+      <div class="amount">${CURRENCY}${formatMoney(d.amount)}</div>
+    `;
+    rowsEl.appendChild(row);
+  });
+  statsEl.textContent = `${list.length} donadores`;
+}
+
+function escapeHtml(str){
+  return str.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function addDonation(name, amount){
+  const current = donors.get(name) || 0;
+  donors.set(name, current + amount);
+  render();
+}
+
+/* ---------- Streamlabs Socket (opcional) ---------- */
+async function connectStreamlabs(){
+  const token = window.STREAMLABS_SOCKET_TOKEN;
+  if(!token){ console.log('[overlay] Sin token Streamlabs. Usa ?demo=1 para pruebas o agrega ?token=TU_TOKEN'); return; }
+
+  // WebSocket nativo al endpoint de socket.io (EIO=3) de Streamlabs
+  const url = `wss://sockets.streamlabs.com/socket.io/?token=${encodeURIComponent(token)}&EIO=3&transport=websocket`;
+  const ws = new WebSocket(url);
+
+  ws.onopen = ()=> console.log('[overlay] Conectado a Streamlabs WS');
+  ws.onclose = ()=> console.log('[overlay] Desconectado del WS');
+  ws.onerror = (e)=> console.log('[overlay] Error WS', e);
+
+  ws.onmessage = (ev)=>{
+    const data = ev.data;
+    // Protocolo socket.io EIO=3: mensajes tipo "42["event", {...}]"
+    // Filtramos frames de latido ("2","3") y otros.
+    if(typeof data !== 'string') return;
+    if(data === '2'){   // ping del servidor
+      ws.send('3');     // pong
+      return;
+    }
+    if(!data.startsWith('42')) return;
+    try{
+      const arr = JSON.parse(data.slice(2));
+      const event = arr[0];
+      const payload = arr[1];
+      if(event === 'event'){
+        const type = payload && payload.type;
+        const message = payload && payload.message;
+        // Donaciones (pueden venir como array)
+        if(type === 'donation' || type === 'legacy_donation'){
+          const items = Array.isArray(message) ? message : [message];
+          items.forEach(it=>{
+            const name  = (it && (it.name || it.from || 'Anon')) + '';
+            const amt   = Number(it.amount || it.formatted_amount || it.value || 0);
+            if(amt > 0) addDonation(name, amt);
+          });
+        }
+      }
+    }catch(err){
+      console.log('[overlay] parse error', err);
+    }
+  };
+}
+
+/* ---------- Demo / testing ---------- */
+function demoBurst(){
+  const sample = [
+    ['Wapeqo', 8_000_000_000],
+    ['Z3', 4_000_000_000],
+    ['Estfan', 1_000_000_000],
+    ['LimaGamer', 500_000_000],
+    ['Xavi', 250_000_000],
+  ];
+  sample.forEach(([n,a],i)=> setTimeout(()=> addDonation(n,a), i*300));
+}
+document.addEventListener('keydown', (e)=> { if(e.key.toLowerCase()==='d') demoBurst(); });
+
+/* ---------- Init ---------- */
+render();
+if (DEMO) demoBurst();
+connectStreamlabs();
+</script>
+</body>
+</html>
